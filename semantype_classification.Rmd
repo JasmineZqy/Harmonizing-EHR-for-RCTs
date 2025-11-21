@@ -1,0 +1,74 @@
+---
+title: "semantype classification"
+author: "Qingyi Zeng"
+date: "2022-12-14"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+library('dplyr')
+library(janitor)
+library(caret)
+library(ggplot2)
+library(ROCR)
+```
+
+
+```{r}
+sty <- read.csv("/Users/zengqingyi/Desktop/project/record/2022.11.10/semantic/paper1_label.csv")
+
+semantic_recurs <- function(x){
+a <- list()
+repeat{
+  percen <- sty %>%
+    tabyl(seman, Label) %>%
+    adorn_percentages()
+  test <- percen$seman[percen$Yes>0.5]
+  sty <- sty%>% group_by(cuiterm) %>%filter(!any(seman %in% test & Label=="Yes"))
+  if(length(test)==0){
+    break
+  }else{a <- test}
+}
+return(rbind(a))
+}
+
+percen <- sty %>%
+  tabyl(seman, Label) %>%
+  adorn_percentages()
+```
+
+```{r}
+semantic <- sty
+semantic$Label <- ifelse(semantic$Label=="Yes",1,0)
+class <- semantic_recurs(sty)
+colnames(semantic)[colnames(semantic)=="Yes"]<- "value"
+semantic$predicted <- ifelse(semantic$seman %in% class,yes=1,no=0)
+semantic <- left_join(sty, percen, by = c('seman'))
+semantic$No <- NULL
+semantic$`Not sure` <- NULL
+semantic$Label <- ifelse(semantic$Label=="Yes",1,0)
+colnames(semantic)[colnames(semantic)=="Yes"]<- "typevalue"
+str(semantic)
+
+````
+```{r}
+example <- confusionMatrix(data=as.factor(semantic$predicted), reference = as.factor(semantic$Label))
+example
+
+```
+```{r}
+str(semantic)
+g1<-ggplot(data=semantic,aes(x=semantic$typevalue,group=as.factor(Label),fill=as.factor(Label)))+geom_density(trim = TRUE, alpha = .5)+scale_fill_discrete(labels=c("Label as no","Label as yes"),name='class')
+g1
+```
+
+```{r}
+str(semantic$value)
+str(semantic$Label)
+pred_object<-prediction(as.numeric(semantic$typevalue),as.numeric(semantic$Label))
+ROC_curve<-performance(pred_object,"tpr","fpr")
+plot(ROC_curve,colorize=TRUE)
+roc.sem <- roc(semantic$Label, semantic$typevalue)
+coords(roc.sem)
+auc(roc.sem)
+```

@@ -1,0 +1,251 @@
+---
+title: "css"
+author: "Qingyi Zeng"
+date: "2022-10-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library('readxl')
+library("tidyr")
+library(dplyr)
+library(stringi)
+library(stringr)
+library(plyr)
+```
+
+
+```{r}
+## cptcss cpt_range/ icd9sin icd9 /icd9mult icd9/icd9 and cpt has long description
+cpt <- read_excel('/Users/zengqingyi/Desktop/planb/3domain/CCS/ccsm/cpt:HCPCS.xlsx')
+colnames(cpt) <- c('cpt','cpt_des')
+str(cpt)
+
+cptcss <- read.csv('/Users/zengqingyi/Desktop/planb/3domain/CCS/ccsm/cptccs.csv')
+colnames(cptcss) <- c('cpt_range','ccs_cpt','ccs_cpt_des')
+str(cptcss)
+
+icd9sin <- read.csv('/Users/zengqingyi/Desktop/planb/3domain/CCS/ccsm/sinicd9.csv')
+colnames(icd9sin) <- c('icd9','icd9ccs','icd9ccs_des','icd9_shortdes')
+str(icd9sin)
+
+icd9mult <- read.csv('/Users/zengqingyi/Desktop/planb/3domain/CCS/ccsm/multicd9.csv')
+colnames(icd9mult) <- c('icd9','icd9ccs_l1','icd9ccs_l1_des','icd9ccs_l2','icd9ccs_l2_des','icd9ccs_l3','icd9ccs_l3_des')
+str(icd9mult)
+
+icd10m <- read.csv('/Users/zengqingyi/Desktop/planb/3domain/CCS/ccsm/icd10pcs.CSV')
+colnames(icd10m) <- c('icd10','icd10_des','ccs_icd10_code','ccs_icd10_des','clinical_domain')
+str(icd10m)
+
+##phecode 9+10
+phecode_icd9 <- read.csv("/Users/zengqingyi/Desktop/planb/phecode/1.2_icd9/phecode_icd9_rolled.csv", header=TRUE)
+phecode_icd10cm<- read.csv("/Users/zengqingyi/Desktop/planb/phecode/1.2_icd10cm/Phecode_map_v1_2_icd10cm_beta.csv", header=TRUE)
+dficd9 <- subset(phecode_icd9,select=-c(Ignore.Bool))
+names(phecode_icd10cm) <- names(dficd9)
+phecode_icd<- rbind(dficd9,phecode_icd10cm)
+str(phecode_icd)
+
+```
+
+
+
+```{r}
+##cuiterm
+### cuidic removes trailing whitespace, match whole cuidic to find all terms with example cuis
+cuidic <- read.csv("/Users/zengqingyi/Desktop/planb/draft/new/cui.csv", header=FALSE,strip.white=TRUE)
+cuidic$V1 <- NULL
+cuidic <- tail(cuidic,-2)
+colnames(cuidic) <- c('cuiterm','cui')
+
+example <- read.csv("/Users/zengqingyi/Desktop/project/partial_matching/p1_label_c.csv",header=TRUE)
+example$X <- NULL
+example$Key <- NULL
+example$Superior.Key.Location <- NULL
+example$Superior.Key.Semantictype <- NULL
+colnames(example) <- c('cuiterm','label','cui')
+example <- example %>% filter(label=='yes') %>% unique()
+example <- distinct(example)
+str(example)
+
+listdata1<-list()
+for (i in 1:nrow(example)) {dfcui <- cuidic[grep(example$cui[i],cuidic$cui),] 
+listdata1[[i]] <-dfcui
+}
+str(listdata1)
+### data clearance in terms with small length and some ajustment on the cui table 
+listdata1clear <- list()
+for (j in 1:length(listdata1)){
+  listdata1clear[[j]] <- subset(listdata1[[j]],nchar(cuiterm)>4)
+}
+table_cui <- bind_rows(listdata1clear)
+table_cui<- distinct(table_cui)
+table_cui##all terms under recognized cuis from nile
+
+```
+
+```{r}
+## first 70 terms table_cui0: whole list_note1:
+table_cui0 <- table_cui
+list_note1<- split(table_cui0, (as.numeric(rownames(table_cui0))-1) %/% 500)
+length(list_note1)
+
+
+```
+
+
+
+```{r}
+## partial_join function
+partial_join <- function(x, y, by_x, pattern_y,type='type') {
+ idx_x <- sapply(y[[pattern_y]], grep, x[[by_x]],fixed=TRUE,ignore.case=TRUE,useBytes = FALSE)
+ idx_y <- sapply(seq_along(idx_x), function(i) rep(i, length(idx_x[[i]])))
+ df <- dplyr::bind_cols(x[unlist(idx_x), , drop = F],
+                        y[unlist(idx_y), , drop = F]) 
+ df_s <-df%>% mutate( score=( str_count(df[[pattern_y]],'\\s+')+1 )/ ( str_count(df[[by_x]],'\\s+')+1 ) )
+ df_s$type=type
+ return(df_s)
+}
+##If TRUE the matching is done byte-by-byte rather than character-by-character, and inputs with marked encodings are not converted.
+#fixed=TRUE means that the pattern shouldn't be considered a regex , but just as it is.fixed = TRUE just tells grep there is no regular expression in the pattern
+```
+
+
+```{r}
+#term-phecode
+phecode_icd$Phenotype <- tolower(phecode_icd$Phenotype)
+phecode_icd$Excl..Phenotypes <- tolower(phecode_icd$Excl..Phenotypes)
+str(phecode_icd)
+phecode <- phecode_icd %>% select('PheCode','Phenotype')
+colnames(phecode)[colnames(phecode)=='PheCode'] <- 'code'
+colnames(phecode)[colnames(phecode)=='Phenotype'] <- 'des'
+exclphecode <- phecode_icd %>% select('Excl..Phecodes','Excl..Phenotypes')
+colnames(exclphecode)[colnames(exclphecode)=='Excl..Phecodes'] <- 'code'
+colnames(exclphecode)[colnames(exclphecode)=='Excl..Phenotypes'] <- 'des'
+str(phecode)
+str(exclphecode)
+phecode_matching <- partial_join(phecode, table_cui0, by_x = 'des', pattern_y = 'cuiterm',type='phecode')
+exclphecode_matching <- partial_join(exclphecode, table_cui0, by_x = 'des', pattern_y = 'cuiterm',type='exclphecode')
+distinct(phecode_matching)
+distinct(exclphecode_matching)
+
+#term_icd
+icd <- phecode_icd %>% select('ICD9','ICD9.String')
+colnames(icd)[colnames(icd)=='ICD9'] <- 'code'
+colnames(icd)[colnames(icd)=='ICD9.String'] <- 'des'
+str(icd)
+icd <- distinct(icd)
+icd_matching <- partial_join(icd, table_cui0, by_x = 'des', pattern_y = 'cuiterm',type='icd')
+head(icd_matching)
+str(icd_matching)
+```
+
+
+```{r}
+#term-cpt
+cpt$cpt_des <- tolower(cpt$cpt_des)
+colnames(cpt)[colnames(cpt)=='cpt'] <- 'code'
+colnames(cpt)[colnames(cpt)=='cpt_des'] <- 'des'
+cpt_matching <- partial_join(cpt, table_cui0, by_x = 'des', pattern_y = 'cuiterm',type='CPT')
+cpt_matching
+```
+
+```{r}
+#term-cptcss
+str(cptcss)
+cptcss$ccs_cpt_des <- tolower(cptcss$ccs_cpt_des)
+colnames(cptcss)[colnames(cptcss)=='ccs_cpt'] <- 'code'
+colnames(cptcss)[colnames(cptcss)=='cpt_cpt_des'] <- 'des'
+cptcss$cpt_range <- NULL
+cptcss_matching <- partial_join(cptcss, table_cui0, by_x = "des", pattern_y = "cuiterm",type='CPTCSS')
+
+```
+
+```{r}
+##term-icd10css
+icd10m$icd10_des <- tolower(icd10m$icd10_des)
+str(icd10m)
+colnames(icd10m)[colnames(icd10m)=='ccs_icd10_code'] <- 'code'
+colnames(icd10m)[colnames(icd10m)=='ccs_icd10_des'] <- 'des'
+icd10m$icd10 <- NULL
+icd10m$icd10_des <- NULL
+icd10m$clinical_domain <- NULL
+ccs_icd10_matching <- partial_join(icd10m, table_cui0, by_x = "des", pattern_y = "cuiterm",type='icd10css')
+ccs_icd10_matching <- distinct(ccs_icd10_matching)
+ccs_icd10_matching
+```
+
+```{r}
+#term-icd9sin
+str(icd9sin)
+icd9sin$icd9_shortdes <- tolower(icd9sin$icd9_shortdes)
+icd9sin$icd9 <- NULL
+icd9sin$icd9_shortdes <- NULL
+colnames(icd9sin)[colnames(icd9sin)=='icd9ccs'] <- 'code'
+colnames(icd9sin)[colnames(icd9sin)=='icd9ccs_des'] <- 'des'
+icd9sin_matching <- partial_join(icd9sin, table_cui0, by_x = "des", pattern_y = "cuiterm",type='icd9sincss')
+icd9sin_matching <- distinct(icd9sin_matching)
+icd9sin_matching
+```
+
+```{r}
+##term-icd9multi
+icd9mult <- read.csv('/Users/zengqingyi/Desktop/planb/3domain/CCS/ICD-9-CM/Multi_Level_CCS_2015/prmlabel-09.csv',header=FALSE)
+colnames(icd9mult) <- c('code','des')
+icd9ml_matching <- partial_join(icd9mult, table_cui0, by_x = "des", pattern_y = "cuiterm",type='icd9multcss')
+icd9ml_matching <-distinct(icd9ml_matching)
+View(icd9ml_matching)
+```
+
+```{r}
+##RXnorm medication
+##rxnorm clearance
+conso<-read.delim(file = "/Users/zengqingyi/Desktop/planb/3domain/Rxnorm/RxNorm_full_10032022/rrf/RXNCONSO.RRF",sep='|',header = F)
+rxn <- conso %>% filter(V2=='ENG') %>% select('V1','V15')
+colnames(rxn) <- c('code','des')
+str(rxn)
+View(rxn)
+
+## import note1cui
+table_cui0 <- read.csv("/Users/zengqingyi/Desktop/project/partial_matching/note1cui.csv")
+str(table_cui0)
+table_cui0$X <- NULL
+table_cui0$label <- NULL
+list_note1<- split(rxn, (as.numeric(rownames(rxn))-1) %/% 100000)
+rxn_matching <- partial_join(rxn, table_cui0 ,by_x = "des", pattern_y = "cuiterm",type='rxn')
+head(rxn_matching)
+```
+
+
+```{r}
+conso<-read.delim(file = "/Users/zengqingyi/Desktop/planb/3domain/Rxnorm/RxNorm_full_10032022/rrf/RXNCONSO.RRF",sep='|',header = F)
+rxn <- conso %>% filter(V2=='ENG') %>% select('V1','V15')
+colnames(rxn) <- c('code','des')
+
+
+
+```
+
+```{r}
+## conbime 
+str(phecode_matching)
+phecode_matching$code <- as.character(phecode_matching$code)
+str(exclphecode_matching)
+paper1_strucmat <- bind_rows(phecode_matching,exclphecode_matching,icd_matching,cpt_matching,ccs_icd10_matching,icd9sin_matching,icd9ml_matching)
+library("data.table")
+setorder(paper1_strucmat,cui)
+write.csv(paper1_strucmat,"/Users/zengqingyi/Desktop/project/phecode+ccs.csv")
+write.csv(example,"/Users/zengqingyi/Desktop/project/note1cui.csv")
+paper1_strucmat <- distinct(paper1_strucmat)
+paper1_strucmat %>%ungroup()
+r <- paper1_strucmat %>%group_by(cui,type) %>% unique() %>% filter(row_number()==1)
+setorder(r,cui)
+write.csv(r,"/Users/zengqingyi/Desktop/planb/draft/new/paper1_strucma_r.csv")
+
+```
+
+
+
